@@ -1,0 +1,410 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================
+// ПОЛЬЗОВАТЕЛИ
+// ==========================
+
+enum Role {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  username      String       @unique
+  passwordHash  String?      // null, если вход только через OAuth
+  provider      AuthProvider @default(LOCAL)
+
+  displayName   String
+  avatarUrl     String?
+  bannerUrl     String?
+  bio           String?      @db.VarChar(500)
+  country       String?      @db.VarChar(2) // ISO 3166-1 alpha-2, напр. "UA"
+  city          String?      @db.VarChar(85)
+  birthDate     DateTime?    @db.Date
+  isBirthDateVisible Boolean @default(false)
+  gender        Gender?
+  interests     String[]     @default([])
+  skills        String[]     @default([])
+
+  // Соц. посилания — фиксированный набор платформ, каждая опциональна
+  websiteUrl    String?
+  twitterUrl    String?
+  githubUrl     String?
+  instagramUrl  String?
+  youtubeUrl    String?
+  linkedinUrl   String?
+  facebookUrl   String?
+  twitchUrl     String?
+
+  role          Role         @default(USER)
+  isOnline      Boolean      @default(false)
+  lastSeenAt    DateTime?
+
+  bannedAt      DateTime?
+  banReason     String?
+
+  level         Int          @default(1)
+  xp            Int          @default(0)
+
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  // Контент
+  posts         Post[]
+  comments      Comment[]
+  likes         Like[]
+  reactions     Reaction[]
+  bookmarks     Bookmark[]
+
+  // Соц. граф
+  following     Follow[]     @relation("Following")
+  followers     Follow[]     @relation("Followers")
+
+  // Сообщения
+  sentMessages     Message[]      @relation("SentMessages")
+  conversations    ConversationParticipant[]
+
+  // Уведомления
+  notifications    Notification[] @relation("NotificationRecipient")
+  triggeredNotifs  Notification[] @relation("NotificationActor")
+
+  // Достижения
+  achievements     UserAchievement[]
+
+  // Модерация
+  reportsFiled     Report[]     @relation("ReportsFiled")
+  reportsReceived  Report[]     @relation("ReportsReceived")
+  actionLogs       AdminActionLog[]
+
+  @@index([username])
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  usedAt    DateTime?
+
+  @@index([userId])
+}
+
+// ==========================
+// СОЦ. ГРАФ
+// ==========================
+
+model Follow {
+  id          String   @id @default(cuid())
+  follower    User     @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  followerId  String
+  following   User     @relation("Followers", fields: [followingId], references: [id], onDelete: Cascade)
+  followingId String
+  createdAt   DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+}
+
+// ==========================
+// ТЕМЫ / TOPICS
+// ==========================
+
+model Topic {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  icon      String?
+  color     String?
+  posts     Post[]
+  createdAt DateTime @default(now())
+}
+
+// ==========================
+// ПОСТЫ
+// ==========================
+
+model Post {
+  id            String    @id @default(cuid())
+  author        User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId      String
+
+  content       String    @db.Text
+  images        String[]
+  videoUrl      String?
+
+  topic         Topic?    @relation(fields: [topicId], references: [id])
+  topicId       String?
+
+  tags          String[]
+
+  isPinned      Boolean   @default(false)
+  isDraft       Boolean   @default(false)
+
+  comments      Comment[]
+  likes         Like[]
+  reactions     Reaction[]
+  bookmarks     Bookmark[]
+  poll          Poll?
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([authorId])
+  @@index([topicId])
+  @@index([createdAt])
+}
+
+model Comment {
+  id         String    @id @default(cuid())
+  post       Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId     String
+  author     User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId   String
+
+  content    String    @db.VarChar(1000)
+
+  parent     Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId   String?
+  replies    Comment[] @relation("CommentReplies")
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([postId])
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, postId])
+  @@index([postId])
+}
+
+enum ReactionType {
+  FIRE
+  HEART
+  LAUGH
+  WOW
+  SAD
+}
+
+model Reaction {
+  id        String       @id @default(cuid())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    String
+  type      ReactionType
+  createdAt DateTime     @default(now())
+
+  @@unique([userId, postId, type])
+  @@index([postId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, postId])
+}
+
+// ==========================
+// ОПРОСЫ
+// ==========================
+
+model Poll {
+  id        String       @id @default(cuid())
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId    String       @unique
+  question  String
+  options   PollOption[]
+  expiresAt DateTime?
+  createdAt DateTime     @default(now())
+}
+
+model PollOption {
+  id       String      @id @default(cuid())
+  poll     Poll        @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  pollId   String
+  text     String
+  votes    PollVote[]
+}
+
+model PollVote {
+  id        String     @id @default(cuid())
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  optionId  String
+  userId    String
+  createdAt DateTime   @default(now())
+
+  @@unique([optionId, userId])
+}
+
+// ==========================
+// ЛИЧНЫЕ СООБЩЕНИЯ
+// ==========================
+
+model Conversation {
+  id           String                     @id @default(cuid())
+  participants ConversationParticipant[]
+  messages     Message[]
+  createdAt    DateTime                   @default(now())
+  updatedAt    DateTime                   @updatedAt
+}
+
+model ConversationParticipant {
+  id             String       @id @default(cuid())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversationId String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId         String
+  lastReadAt     DateTime?
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversationId String
+  sender         User         @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  senderId       String
+  content        String       @db.Text
+  isRead         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId])
+}
+
+// ==========================
+// УВЕДОМЛЕНИЯ
+// ==========================
+
+enum NotificationType {
+  LIKE
+  COMMENT
+  FOLLOW
+  MENTION
+  ACHIEVEMENT
+  SYSTEM
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipient   User             @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  recipientId String
+  actor       User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorId     String?
+  type        NotificationType
+  entityId    String?
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  @@index([recipientId, isRead])
+}
+
+// ==========================
+// ДОСТИЖЕНИЯ
+// ==========================
+
+model Achievement {
+  id          String            @id @default(cuid())
+  slug        String            @unique
+  title       String
+  description String
+  icon        String?
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+  achievementId String
+  unlockedAt    DateTime    @default(now())
+
+  @@unique([userId, achievementId])
+}
+
+// ==========================
+// МОДЕРАЦИЯ
+// ==========================
+
+enum ReportStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+model Report {
+  id             String       @id @default(cuid())
+  reporter       User         @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  reporterId     String
+  reportedUser   User         @relation("ReportsReceived", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  reportedUserId String
+  reason         String
+  targetType     String
+  targetId       String?
+  status         ReportStatus @default(PENDING)
+  createdAt      DateTime     @default(now())
+
+  @@index([status])
+}
+
+model AdminActionLog {
+  id        String   @id @default(cuid())
+  admin     User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  adminId   String
+  action    String
+  targetId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([adminId])
+}

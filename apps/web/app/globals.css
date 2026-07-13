@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Захист від горизонтального "rubber-band" зсуву на iOS Safari/Chrome —
+     сайт ніде свідомо не скролиться по горизонталі */
+  html, body {
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+  }
+
+  body {
+    @apply bg-void text-ink font-body antialiased;
+  }
+
+  ::selection {
+    @apply bg-spark/30 text-ink;
+  }
+
+  /* Уважаем prefers-reduced-motion — отключаем декоративную анимацию искры */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* "Заряжающаяся" линия под активным пунктом навигации — сигнатурный приём */
+  .charge-indicator {
+    @apply relative h-px w-full overflow-hidden rounded-full bg-line;
+  }
+  .charge-indicator::after {
+    content: "";
+    @apply absolute inset-0 bg-spark-gradient bg-[length:200%_100%] animate-charge-line;
+  }
+}

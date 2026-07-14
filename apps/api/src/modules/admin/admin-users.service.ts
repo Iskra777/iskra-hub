@@ -58,7 +58,23 @@ export class AdminUsersService {
     return { success: true };
   }
 
-  async changeRole(userId: string, role: Role) {
+  async changeRole(actingAdminId: string, userId: string, role: Role) {
+    if (actingAdminId === userId) {
+      throw new BadRequestException("Не можна змінити власну роль");
+    }
+
+    const target = await prisma.user.findUnique({ where: { id: userId } });
+    if (!target) throw new NotFoundException("Пользователь не найден");
+
+    // Не даём разжаловать последнего администратора — иначе можно случайно
+    // остаться без единого ADMIN-аккаунта в системе
+    if (target.role === "ADMIN" && role !== "ADMIN") {
+      const adminCount = await prisma.user.count({ where: { role: "ADMIN" } });
+      if (adminCount <= 1) {
+        throw new BadRequestException("Не можна понизити останнього адміністратора");
+      }
+    }
+
     const user = await prisma.user.update({ where: { id: userId }, data: { role } });
     return { id: user.id, role: user.role };
   }

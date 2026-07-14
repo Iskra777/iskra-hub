@@ -22,6 +22,9 @@ jest.mock("@iskra-hub/database", () => ({
       update: jest.fn(),
       updateMany: jest.fn(),
     },
+    emailVerificationToken: {
+      create: jest.fn(),
+    },
   },
 }));
 
@@ -30,6 +33,7 @@ jest.mock("argon2");
 const mockedPrisma = prisma as unknown as {
   user: Record<string, jest.Mock>;
   refreshToken: Record<string, jest.Mock>;
+  emailVerificationToken: Record<string, jest.Mock>;
 };
 const mockedArgon2 = argon2 as jest.Mocked<typeof argon2>;
 
@@ -85,6 +89,7 @@ describe("Auth (e2e)", () => {
         role: "USER",
       });
       mockedPrisma.refreshToken.create.mockResolvedValue({});
+      mockedPrisma.emailVerificationToken.create.mockResolvedValue({});
 
       const res = await request(app.getHttpServer()).post("/auth/register").send({
         email: "new@example.com",

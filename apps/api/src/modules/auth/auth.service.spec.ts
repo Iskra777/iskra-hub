@@ -26,6 +26,11 @@ jest.mock("@iskra-hub/database", () => ({
       findUnique: jest.fn(),
       update: jest.fn(),
     },
+    emailVerificationToken: {
+      create: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
   },
 }));
 
@@ -35,17 +40,27 @@ const mockedPrisma = prisma as unknown as {
   user: Record<string, jest.Mock>;
   refreshToken: Record<string, jest.Mock>;
   passwordResetToken: Record<string, jest.Mock>;
+  emailVerificationToken: Record<string, jest.Mock>;
 };
 const mockedArgon2 = argon2 as jest.Mocked<typeof argon2>;
 
 describe("AuthService", () => {
   let service: AuthService;
-  let mailService: { sendPasswordResetEmail: jest.Mock; sendOAuthAccountNotice: jest.Mock };
+  let mailService: {
+    sendPasswordResetEmail: jest.Mock;
+    sendOAuthAccountNotice: jest.Mock;
+    sendVerificationEmail: jest.Mock;
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
 
-    mailService = { sendPasswordResetEmail: jest.fn(), sendOAuthAccountNotice: jest.fn() };
+    mailService = {
+      sendPasswordResetEmail: jest.fn(),
+      sendOAuthAccountNotice: jest.fn(),
+      sendVerificationEmail: jest.fn(),
+    };
+    mockedPrisma.emailVerificationToken.create.mockResolvedValue({});
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -91,6 +106,13 @@ describe("AuthService", () => {
       expect(mockedPrisma.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ email: "new@example.com", passwordHash: "hashed-password" }),
       });
+      expect(mockedPrisma.emailVerificationToken.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ userId: "user-1" }) }),
+      );
+      expect(mailService.sendVerificationEmail).toHaveBeenCalledWith(
+        "new@example.com",
+        expect.stringContaining("/verify-email?token="),
+      );
     });
 
     it("бросает ConflictException, если email уже занят", async () => {
@@ -109,6 +131,33 @@ describe("AuthService", () => {
       ).rejects.toThrow(ConflictException);
 
       expect(mockedPrisma.user.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("validateOAuthUser", () => {
+    it("создаёт нового пользователя с сразу подтверждённым email", async () => {
+      mockedPrisma.user.findUnique.mockResolvedValue(null);
+      mockedPrisma.user.findUnique.mockResolvedValueOnce(null); // поиск по email — не найден
+      mockedPrisma.user.findUnique.mockResolvedValueOnce(null); // проверка занятости username
+      mockedPrisma.user.create.mockResolvedValue({
+        id: "user-1",
+        email: "oauth@example.com",
+        role: "USER",
+        bannedAt: null,
+      });
+      mockedPrisma.refreshToken.create.mockResolvedValue({});
+
+      await service.validateOAuthUser({
+        email: "oauth@example.com",
+        displayName: "OAuth User",
+        provider: "GOOGLE",
+      });
+
+      expect(mockedPrisma.user.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ email: "oauth@example.com", emailVerifiedAt: expect.any(Date) }),
+      });
+      // OAuth-регистрация не должна слать письмо подтверждения — оно уже не нужно
+      expect(mailService.sendVerificationEmail).not.toHaveBeenCalled();
     });
   });
 
@@ -444,6 +493,83 @@ describe("AuthService", () => {
         where: { userId: "user-1", revokedAt: null },
         data: { revokedAt: expect.any(Date) },
       });
+    });
+  });
+
+  describe("verifyEmail", () => {
+    it("бросает BadRequestException, если токен не найден", async () => {
+      mockedPrisma.emailVerificationToken.findUnique.mockResolvedValue(null);
+
+      await expect(service.verifyEmail("bad-token")).rejects.toThrow(BadRequestException);
+      expect(mockedPrisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it("бросает BadRequestException, если токен уже использован или просрочен", async () => {
+      mockedPrisma.emailVerificationToken.findUnique.mockResolvedValue({
+        id: "verify-1",
+        userId: "user-1",
+        usedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      await expect(service.verifyEmail("used-token")).rejects.toThrow(BadRequestException);
+    });
+
+    it("подтверждает email и помечает токен использованным", async () => {
+      mockedPrisma.emailVerificationToken.findUnique.mockResolvedValue({
+        id: "verify-1",
+        userId: "user-1",
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      mockedPrisma.user.update.mockResolvedValue({});
+      mockedPrisma.emailVerificationToken.update.mockResolvedValue({});
+
+      await service.verifyEmail("valid-token");
+
+      expect(mockedPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: "user-1" },
+        data: { emailVerifiedAt: expect.any(Date) },
+      });
+      expect(mockedPrisma.emailVerificationToken.update).toHaveBeenCalledWith({
+        where: { id: "verify-1" },
+        data: { usedAt: expect.any(Date) },
+      });
+    });
+  });
+
+  describe("resendVerificationEmail", () => {
+    it("бросает BadRequestException, если пользователь не найден", async () => {
+      mockedPrisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(service.resendVerificationEmail("ghost-id")).rejects.toThrow(BadRequestException);
+    });
+
+    it("ничего не делает, если email уже подтверждён", async () => {
+      mockedPrisma.user.findUnique.mockResolvedValue({ id: "user-1", emailVerifiedAt: new Date() });
+
+      await service.resendVerificationEmail("user-1");
+
+      expect(mockedPrisma.emailVerificationToken.create).not.toHaveBeenCalled();
+      expect(mailService.sendVerificationEmail).not.toHaveBeenCalled();
+    });
+
+    it("шлёт новий лист, если email ще не підтверджено", async () => {
+      mockedPrisma.user.findUnique.mockResolvedValue({
+        id: "user-1",
+        email: "a@b.com",
+        emailVerifiedAt: null,
+      });
+
+      await service.resendVerificationEmail("user-1");
+
+      expect(mockedPrisma.emailVerificationToken.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ userId: "user-1" }) }),
+      );
+      expect(mailService.sendVerificationEmail).toHaveBeenCalledWith(
+        "a@b.com",
+        expect.stringContaining("/verify-email?token="),
+      );
     });
   });
 });

@@ -6,6 +6,7 @@ interface User {
   displayName: string;
   avatarUrl: string | null;
   role: "USER" | "MODERATOR" | "ADMIN";
+  emailVerifiedAt?: string | null;
 }
 
 interface AuthState {

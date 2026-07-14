@@ -54,6 +54,7 @@ export default function RegisterPage() {
               ✨
             </span>
             <p className="font-display text-xl font-bold">Твоя іскра запалилася.</p>
+            <p className="text-sm text-ink-dim">Ми надіслали лист для підтвердження email 📬</p>
           </motion.div>
         ) : (
           <>

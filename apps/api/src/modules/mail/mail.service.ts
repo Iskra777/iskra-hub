@@ -73,6 +73,27 @@ export class MailService {
     );
   }
 
+  async sendVerificationEmail(to: string, verifyUrl: string) {
+    const html = BASE_TEMPLATE(
+      "Підтвердіть email",
+      `
+        <p style="font-size:14px;color:#8D8D96;line-height:1.5;margin:0 0 24px;">
+          Ще один крок — підтвердіть, що це ваша поштова адреса, і акаунт в Iskra Hub повністю активується.
+        </p>
+        <a href="${verifyUrl}" style="display:inline-block;background:linear-gradient(135deg,#FFA500,#FFC864);color:#09090B;font-weight:600;text-decoration:none;padding:12px 24px;border-radius:12px;font-size:14px;">
+          Підтвердити email
+        </a>
+        <p style="font-size:12px;color:#8D8D96;margin:24px 0 0;">Посилання дійсне протягом 24 годин.</p>
+      `,
+    );
+    await this.sendSafely(
+      to,
+      "Підтвердіть email — Iskra Hub",
+      html,
+      `Посилання для підтвердження email (${to}): ${verifyUrl}`,
+    );
+  }
+
   async sendOAuthAccountNotice(to: string, provider: "GOOGLE" | "GITHUB") {
     const providerLabel = provider === "GOOGLE" ? "Google" : "GitHub";
     const html = BASE_TEMPLATE(

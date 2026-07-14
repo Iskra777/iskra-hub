@@ -66,4 +66,32 @@ describe("FollowsService", () => {
       expect(result.nextCursor).toBeNull();
     });
   });
+
+  describe("getFriends", () => {
+    it("возвращает пустой список без лишнего запроса, если ни на кого не подписан", async () => {
+      mockedPrisma.follow.findMany.mockResolvedValueOnce([]);
+
+      const result = await service.getFriends("user-1");
+
+      expect(result).toEqual({ items: [], nextCursor: null });
+      expect(mockedPrisma.follow.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("повертає лише взаємні підписки (тих, хто теж підписаний у відповідь)", async () => {
+      mockedPrisma.follow.findMany
+        .mockResolvedValueOnce([{ followingId: "b" }, { followingId: "c" }]) // я підписаний на b, c
+        .mockResolvedValueOnce([{ id: "f1", follower: { id: "b", username: "b" } }]); // з них тільки b підписаний у відповідь
+
+      const result = await service.getFriends("user-1");
+
+      expect(mockedPrisma.follow.findMany).toHaveBeenNthCalledWith(2, {
+        where: { followerId: { in: ["b", "c"] }, followingId: "user-1" },
+        include: expect.any(Object),
+        orderBy: { createdAt: "desc" },
+        take: 21,
+      });
+      expect(result.items).toEqual([{ id: "b", username: "b" }]);
+      expect(result.nextCursor).toBeNull();
+    });
+  });
 });

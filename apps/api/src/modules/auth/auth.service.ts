@@ -13,6 +13,7 @@ import { RegisterDto } from "./dto/register.dto";
 import { MailService } from "../mail/mail.service";
 
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 час
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000; // 24 часа
 
 @Injectable()
 export class AuthService {
@@ -22,7 +23,7 @@ export class AuthService {
     private mailService: MailService,
   ) {}
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, requestOrigin?: string) {
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: dto.email }, { username: dto.username }] },
     });
@@ -44,6 +45,9 @@ export class AuthService {
         passwordHash,
       },
     });
+
+    const verifyUrl = await this.createVerificationLink(user.id, requestOrigin);
+    await this.mailService.sendVerificationEmail(user.email, verifyUrl);
 
     return this.issueTokens(user.id, user.email, user.role);
   }
@@ -94,6 +98,8 @@ export class AuthService {
           displayName: profile.displayName,
           avatarUrl: profile.avatarUrl,
           provider: profile.provider,
+          // OAuth-провайдер уже подтвердил владение email на своей стороне
+          emailVerifiedAt: new Date(),
         },
       });
     }
@@ -231,16 +237,32 @@ export class AuthService {
       },
     });
 
-    // CLIENT_URL может содержать несколько адресов через запятую (см. main.ts) — при
-    // разработке это localhost + LAN IP одновременно (для теста с телефона). Берём origin
-    // самого запроса, если он входит в этот список (напр. запрос пришёл с телефона по LAN IP),
-    // иначе — первый адрес по умолчанию. Проверка по whitelist — иначе поддельный Origin
-    // заголовок позволил бы получить письмо со ссылкой на чужой (фишинговый) домен.
+    return `${this.resolveClientOrigin(requestOrigin)}/reset-password?token=${rawToken}`;
+  }
+
+  private async createVerificationLink(userId: string, requestOrigin?: string): Promise<string> {
+    const rawToken = randomBytes(32).toString("hex");
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+
+    await prisma.emailVerificationToken.create({
+      data: {
+        userId,
+        tokenHash,
+        expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
+      },
+    });
+
+    return `${this.resolveClientOrigin(requestOrigin)}/verify-email?token=${rawToken}`;
+  }
+
+  // CLIENT_URL может содержать несколько адресов через запятую (см. main.ts) — при
+  // разработке это localhost + LAN IP одновременно (для теста с телефона). Берём origin
+  // самого запроса, если он входит в этот список (напр. запрос пришёл с телефона по LAN IP),
+  // иначе — первый адрес по умолчанию. Проверка по whitelist — иначе поддельный Origin
+  // заголовок позволил бы получить письмо со ссылкой на чужой (фишинговый) домен.
+  private resolveClientOrigin(requestOrigin?: string): string {
     const allowedOrigins = this.config.get<string>("CLIENT_URL")?.split(",").map((url) => url.trim()) ?? [];
-    const clientUrl = (requestOrigin && allowedOrigins.includes(requestOrigin))
-      ? requestOrigin
-      : allowedOrigins[0];
-    return `${clientUrl}/reset-password?token=${rawToken}`;
+    return (requestOrigin && allowedOrigins.includes(requestOrigin)) ? requestOrigin : allowedOrigins[0];
   }
 
   async resetPassword(rawToken: string, newPassword: string) {
@@ -266,6 +288,34 @@ export class AuthService {
     // Скидання пароля — привід відкликати всі активні сесії (напр. якщо пароль
     // компрометовано, зловмисник із чужим refresh token теж має бути вигнаний)
     await this.revokeAllSessions(stored.userId);
+  }
+
+  async verifyEmail(rawToken: string) {
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    const stored = await prisma.emailVerificationToken.findUnique({ where: { tokenHash } });
+
+    if (!stored || stored.usedAt || stored.expiresAt < new Date()) {
+      throw new BadRequestException("Посилання недійсне або застаріло");
+    }
+
+    await prisma.user.update({
+      where: { id: stored.userId },
+      data: { emailVerifiedAt: new Date() },
+    });
+
+    await prisma.emailVerificationToken.update({
+      where: { id: stored.id },
+      data: { usedAt: new Date() },
+    });
+  }
+
+  async resendVerificationEmail(userId: string, requestOrigin?: string) {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new BadRequestException("Користувача не знайдено");
+    if (user.emailVerifiedAt) return; // уже подтверждён — тихо ничего не делаем
+
+    const verifyUrl = await this.createVerificationLink(user.id, requestOrigin);
+    await this.mailService.sendVerificationEmail(user.email, verifyUrl);
   }
 
   private async revokeAllSessions(userId: string) {

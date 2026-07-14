@@ -1,6 +1,7 @@
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
 import cookieParser from "cookie-parser";
+import helmet from "helmet";
 import * as Sentry from "@sentry/node";
 import { AppModule } from "./app.module";
 import { RedisIoAdapter } from "./modules/realtime/redis.adapter";
@@ -19,6 +20,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.useGlobalFilters(new SentryExceptionFilter(app.getHttpAdapter()));
 
+  // Базовые security-заголовки (X-Content-Type-Options, X-Frame-Options и т.д.).
+  // CSP отключаем — это чистый JSON API, HTML/JS отсюда не отдаётся, а дефолтный
+  // CSP-хелмета иначе может мешать документации/дебагу через браузер напрямую
+  app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
   app.enableCors({
     // CLIENT_URL может содержать несколько адресов через запятую —

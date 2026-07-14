@@ -48,7 +48,8 @@ export class UsersService {
   async getById(userId: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: PUBLIC_USER_SELECT,
+      // emailVerifiedAt — тільки для власного профілю (/users/me), не для публічного PUBLIC_USER_SELECT
+      select: { ...PUBLIC_USER_SELECT, emailVerifiedAt: true },
     });
     if (!user) throw new NotFoundException("Пользователь не найден");
     return user;
@@ -64,17 +65,25 @@ export class UsersService {
     const isOwnProfile = viewerId === user.id;
 
     let isFollowedByViewer = false;
+    let isFriend = false;
     if (viewerId && !isOwnProfile) {
-      const follow = await prisma.follow.findUnique({
-        where: { followerId_followingId: { followerId: viewerId, followingId: user.id } },
-      });
-      isFollowedByViewer = !!follow;
+      const [viewerFollowsUser, userFollowsViewer] = await Promise.all([
+        prisma.follow.findUnique({
+          where: { followerId_followingId: { followerId: viewerId, followingId: user.id } },
+        }),
+        prisma.follow.findUnique({
+          where: { followerId_followingId: { followerId: user.id, followingId: viewerId } },
+        }),
+      ]);
+      isFollowedByViewer = !!viewerFollowsUser;
+      // "Друг" = взаємна підписка, окремої моделі немає
+      isFriend = !!viewerFollowsUser && !!userFollowsViewer;
     }
 
     // Дату рождения показываем чужим зрителям, только если владелец явно это разрешил
     const birthDate = isOwnProfile || user.isBirthDateVisible ? user.birthDate : null;
 
-    return { ...user, birthDate, isFollowedByViewer };
+    return { ...user, birthDate, isFollowedByViewer, isFriend };
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {

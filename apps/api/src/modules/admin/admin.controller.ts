@@ -7,6 +7,7 @@ import { RolesGuard } from "../../common/guards/roles.guard";
 import { AdminService } from "./admin.service";
 import { AdminUsersService } from "./admin-users.service";
 import { AuthService } from "../auth/auth.service";
+import { ChangeRoleDto } from "./dto/change-role.dto";
 
 // Guard применяется на уровне всего контроллера — каждый эндпоинт здесь
 // требует минимум роль MODERATOR, конкретные методы могут требовать ADMIN
@@ -75,10 +76,10 @@ export class AdminController {
   async changeRole(
     @CurrentUser("userId") adminId: string,
     @Param("id") userId: string,
-    @Body("role") role: Role,
+    @Body() dto: ChangeRoleDto,
   ) {
-    const result = await this.adminUsersService.changeRole(userId, role);
-    await this.adminService.logAction(adminId, "CHANGE_ROLE", userId, { newRole: role });
+    const result = await this.adminUsersService.changeRole(adminId, userId, dto.role);
+    await this.adminService.logAction(adminId, "CHANGE_ROLE", userId, { newRole: dto.role });
     return result;
   }
 

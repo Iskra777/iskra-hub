@@ -105,6 +105,40 @@ export class FollowsService {
     };
   }
 
+  // "Друзі" = взаємна підписка: я підписаний на нього І він на мене.
+  // Окремої моделі немає — рахуємо напряму через Follow, без нових таблиць
+  async getFriends(userId: string, cursor?: string, take = 20) {
+    const myFollowing = await prisma.follow.findMany({
+      where: { followerId: userId },
+      select: { followingId: true },
+    });
+    const followingIds = myFollowing.map((f) => f.followingId);
+
+    if (followingIds.length === 0) {
+      return { items: [], nextCursor: null };
+    }
+
+    const mutual = await prisma.follow.findMany({
+      where: { followerId: { in: followingIds }, followingId: userId },
+      include: {
+        follower: {
+          select: { id: true, username: true, displayName: true, avatarUrl: true, isOnline: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: take + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+
+    const hasMore = mutual.length > take;
+    const items = hasMore ? mutual.slice(0, take) : mutual;
+
+    return {
+      items: items.map((f) => f.follower),
+      nextCursor: hasMore ? items[items.length - 1].id : null,
+    };
+  }
+
   // Лента "по подпискам" — посты только тех, на кого подписан viewer
   async getFollowingFeed(viewerId: string, params: { cursor?: string; take?: number }) {
     const { cursor, take = 20 } = params;

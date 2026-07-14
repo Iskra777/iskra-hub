@@ -8,13 +8,15 @@ import {
   Get,
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
-import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
+import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { AuthService } from "./auth.service";
 import { RegisterDto } from "./dto/register.dto";
 import { ForgotPasswordDto } from "./dto/forgot-password.dto";
 import { ResetPasswordDto } from "./dto/reset-password.dto";
+import { VerifyEmailDto } from "./dto/verify-email.dto";
 import { Public } from "../../common/decorators/public.decorator";
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
 
 const REFRESH_COOKIE_NAME = "iskra_refresh_token";
 const COOKIE_OPTIONS = {
@@ -25,8 +27,6 @@ const COOKIE_OPTIONS = {
   maxAge: 30 * 24 * 60 * 60 * 1000,
 };
 
-// ThrottlerGuard применяется только здесь, а не глобально — остальные части API не лимитируем
-@UseGuards(ThrottlerGuard)
 @Controller("auth")
 export class AuthController {
   constructor(private authService: AuthService) {}
@@ -34,8 +34,12 @@ export class AuthController {
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post("register")
-  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
-    const { accessToken, refreshToken, userId } = await this.authService.register(dto);
+  async register(
+    @Body() dto: RegisterDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { accessToken, refreshToken, userId } = await this.authService.register(dto, req.headers.origin);
     res.cookie(REFRESH_COOKIE_NAME, refreshToken, COOKIE_OPTIONS);
     return { accessToken, userId };
   }
@@ -87,6 +91,23 @@ export class AuthController {
   @Post("reset-password")
   async resetPassword(@Body() dto: ResetPasswordDto) {
     await this.authService.resetPassword(dto.token, dto.newPassword);
+    return { success: true };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post("verify-email")
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    await this.authService.verifyEmail(dto.token);
+    return { success: true };
+  }
+
+  // Не @Public() — надіслати новий лист може тільки залогінений власник акаунта,
+  // тому тут не потрібен захист від user enumeration, як у forgot-password
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Post("resend-verification")
+  async resendVerification(@CurrentUser("userId") userId: string, @Req() req: Request) {
+    await this.authService.resendVerificationEmail(userId, req.headers.origin);
     return { success: true };
   }
 

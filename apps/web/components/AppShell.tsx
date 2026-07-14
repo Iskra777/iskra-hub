@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Home, MessageCircle, Bell, Search, Bookmark, Shield, type LucideIcon } from "lucide-react";
+import { Home, Users, MessageCircle, Bell, Search, Bookmark, Shield, X, type LucideIcon } from "lucide-react";
 import { Avatar } from "@iskra-hub/ui";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
@@ -15,6 +15,7 @@ import { RightPanel } from "./RightPanel";
 
 const NAV_ITEMS = [
   { href: "/feed", label: "Стрічка", icon: Home },
+  { href: "/friends", label: "Друзі", icon: Users },
   { href: "/messages", label: "Повідомлення", icon: MessageCircle },
   { href: "/notifications", label: "Сповіщення", icon: Bell },
   { href: "/bookmarks", label: "Закладки", icon: Bookmark },
@@ -47,6 +48,50 @@ function NavIcon({
         />
       )}
     </span>
+  );
+}
+
+// Ненав'язливий банер для непідтвердженого email — ховається на сесію (не назавжди),
+// щоб не дратувати, але нагадати про себе знову після перезавантаження сторінки
+function EmailVerificationBanner() {
+  const [dismissed, setDismissed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+
+  async function handleResend() {
+    setSending(true);
+    try {
+      await api("/auth/resend-verification", { method: "POST" });
+      setSent(true);
+    } catch {
+      // не критично для банера — throttle чи мережева помилка, просто мовчимо
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (dismissed) return null;
+
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-spark/20 bg-spark-dim px-4 py-2.5 text-sm">
+      <span className="text-ink">
+        {sent ? "Лист надіслано — перевірте пошту 📬" : "Підтвердіть свій email, щоб убезпечити акаунт."}
+      </span>
+      <div className="flex shrink-0 items-center gap-3">
+        {!sent && (
+          <button
+            onClick={handleResend}
+            disabled={sending}
+            className="font-medium text-spark hover:underline disabled:opacity-50"
+          >
+            {sending ? "Надсилання..." : "Надіслати лист"}
+          </button>
+        )}
+        <button onClick={() => setDismissed(true)} aria-label="Закрити" className="text-ink-dim hover:text-ink">
+          <X size={16} />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -247,7 +292,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* min-w-0: без цього flex-елемент не стискається під ширину дочірніх overflow-x-auto стрічок (теми/онлайн на мобільному) і тягне за собою горизонтальний скрол усієї сторінки */}
-      <main className="min-w-0 flex-1 border-r border-line pb-20 pt-14 md:pb-0 md:pt-0">{children}</main>
+      <main className="min-w-0 flex-1 border-r border-line pb-20 pt-14 md:pb-0 md:pt-0">
+        {user && !user.emailVerifiedAt && <EmailVerificationBanner />}
+        {children}
+      </main>
 
       <aside className="hidden w-80 shrink-0 p-4 lg:block">
         <RightPanel />

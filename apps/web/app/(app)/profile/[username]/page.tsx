@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { MapPin, Calendar, Cake, LogOut } from "lucide-react";
+import { MapPin, Calendar, Cake, LogOut, MessageCircle } from "lucide-react";
 import { Avatar, Button, SparkLoader } from "@iskra-hub/ui";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
@@ -25,6 +25,7 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<any>(null);
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [messaging, setMessaging] = useState(false);
   const isOnline = useIsOnline(profile?.id, profile?.isOnline);
   const prefersReducedMotion = useReducedMotion();
 
@@ -45,6 +46,18 @@ export default function ProfilePage() {
     const endpoint = profile.isFollowedByViewer ? "unfollow" : "follow";
     await api(`/users/${username}/${endpoint}`, { method: "POST" });
     setProfile((prev: any) => ({ ...prev, isFollowedByViewer: !prev.isFollowedByViewer }));
+  }
+
+  async function handleMessage() {
+    setMessaging(true);
+    try {
+      const conversation = await api<{ id: string }>(`/conversations/with/${username}`, {
+        method: "POST",
+      });
+      router.push(`/messages/${conversation.id}`);
+    } finally {
+      setMessaging(false);
+    }
   }
 
   async function handleLogout() {
@@ -112,14 +125,26 @@ export default function ProfilePage() {
               </Button>
             </div>
           ) : (
-            <Button variant={profile.isFollowedByViewer ? "outline" : "primary"} onClick={handleFollowToggle}>
-              {profile.isFollowedByViewer ? "Відписатись" : "Підписатись"}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" aria-label="Написати" title="Написати" disabled={messaging} onClick={handleMessage}>
+                <MessageCircle size={16} />
+              </Button>
+              <Button variant={profile.isFollowedByViewer ? "outline" : "primary"} onClick={handleFollowToggle}>
+                {profile.isFollowedByViewer ? "Відписатись" : "Підписатись"}
+              </Button>
+            </div>
           )}
         </div>
 
         <div className="mt-4 px-4">
-          <h1 className="font-display text-xl font-bold">{profile.displayName}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-xl font-bold">{profile.displayName}</h1>
+            {profile.isFriend && (
+              <span className="rounded-full bg-spark-dim px-2 py-0.5 text-xs font-medium text-spark-soft">
+                🤝 Друзі
+              </span>
+            )}
+          </div>
           <p className="font-mono text-sm text-ink-dim">@{profile.username}</p>
           {profile.bio && <p className="mt-2 text-sm">{profile.bio}</p>}
 

@@ -37,6 +37,17 @@ export class FollowsController {
     return this.followsService.getFollowing(username, cursor, take ? Number(take) : undefined);
   }
 
+  // Список власних друзів (взаємні підписки) — саме для цього немає :username,
+  // на відміну від followers/following, це принципово "тільки моє"
+  @Get("friends")
+  getFriends(
+    @CurrentUser("userId") userId: string,
+    @Query("cursor") cursor?: string,
+    @Query("take") take?: string,
+  ) {
+    return this.followsService.getFriends(userId, cursor, take ? Number(take) : undefined);
+  }
+
   @Get("feed/following")
   getFollowingFeed(
     @CurrentUser("userId") userId: string,
